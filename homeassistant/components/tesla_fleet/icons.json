@@ -60,6 +60,12 @@
       "honk": {
         "default": "mdi:bullhorn"
       },
+      "start_battery_preconditioning": {
+        "default": "mdi:fire"
+      },
+      "stop_battery_preconditioning": {
+        "default": "mdi:fire-off"
+      },
       "wake": {
         "default": "mdi:sleep-off"
       }

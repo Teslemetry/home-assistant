@@ -2,9 +2,11 @@
 
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
-from typing import Any, override
+from typing import Any, cast, override
 
+from tesla_fleet_api import firmware_at_least
 from tesla_fleet_api.const import Scope
+from tesla_fleet_api.tesla import VehicleSigned
 
 from homeassistant.components.button import ButtonEntity, ButtonEntityDescription
 from homeassistant.core import HomeAssistant
@@ -30,6 +32,8 @@ class TeslaFleetButtonEntityDescription(ButtonEntityDescription):
     """Describes a TeslaFleet Button entity."""
 
     func: Callable[[TeslaFleetButtonEntity], Awaitable[Any]]
+    requires_signing: bool = False
+    available_firmware: str | None = None
 
 
 DESCRIPTIONS: tuple[TeslaFleetButtonEntityDescription, ...] = (
@@ -52,6 +56,18 @@ DESCRIPTIONS: tuple[TeslaFleetButtonEntityDescription, ...] = (
         key="homelink",
         func=lambda self: self.async_trigger_homelink(),
     ),
+    TeslaFleetButtonEntityDescription(
+        key="start_battery_preconditioning",
+        func=lambda self: cast(VehicleSigned, self.api).manual_preconditioning_start(),
+        requires_signing=True,
+        available_firmware="2026.44",
+    ),
+    TeslaFleetButtonEntityDescription(
+        key="stop_battery_preconditioning",
+        func=lambda self: cast(VehicleSigned, self.api).manual_preconditioning_stop(),
+        requires_signing=True,
+        available_firmware="2026.44",
+    ),
 )
 
 
@@ -67,6 +83,15 @@ async def async_setup_entry(
         for vehicle in entry.runtime_data.vehicles
         for description in DESCRIPTIONS
         if Scope.VEHICLE_CMDS in entry.runtime_data.scopes
+        and (not description.requires_signing or vehicle.signing)
+        and (
+            description.available_firmware is None
+            # A vehicle asleep at setup has not reported its firmware yet
+            or (firmware := vehicle.coordinator.data.get("vehicle_state_car_version"))
+            is None
+            # car_version carries a build hash, such as "2026.44.0 06f534d46010"
+            or firmware_at_least(firmware.split()[0], description.available_firmware)
+        )
     )
 
 

@@ -1,8 +1,10 @@
 """Test the Tesla Fleet button platform."""
 
+from collections.abc import Generator
 from copy import deepcopy
 from unittest.mock import AsyncMock, patch
 
+from cryptography.hazmat.primitives.asymmetric import ec
 import pytest
 from pytest_homeassistant.common import MockConfigEntry
 from syrupy.assertion import SnapshotAssertion
@@ -15,7 +17,7 @@ from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers import entity_registry as er
 
 from . import assert_entities, setup_platform
-from .const import COMMAND_OK
+from .const import COMMAND_OK, VEHICLE_ASLEEP, VEHICLE_DATA
 
 
 @pytest.mark.usefixtures("entity_registry_enabled_by_default")
@@ -120,3 +122,116 @@ async def test_press_signing_error(
             blocking=True,
         )
     assert error.from_exception(NotOnWhitelistFault)
+
+
+@pytest.fixture
+def signing_vehicle(mock_products: AsyncMock) -> Generator[None]:
+    """Make the vehicle require command signing."""
+    products = deepcopy(mock_products.return_value)
+    products["response"][0]["command_signing"] = "required"
+    mock_products.return_value = products
+    with patch(
+        "homeassistant.components.tesla_fleet.TeslaFleetApi.private_key",
+        ec.generate_private_key(ec.SECP256R1()),
+    ):
+        yield
+
+
+def set_firmware(mock_vehicle_data: AsyncMock, firmware: str) -> None:
+    """Set the firmware the vehicle reports in vehicle_data."""
+    vehicle_data = deepcopy(VEHICLE_DATA)
+    vehicle_data["response"]["vehicle_state"]["car_version"] = firmware
+    mock_vehicle_data.return_value = vehicle_data
+
+
+@pytest.mark.usefixtures("signing_vehicle")
+@pytest.mark.parametrize(
+    ("firmware", "expected"),
+    [
+        pytest.param("2026.40.1 06f534d46010", False, id="below_threshold"),
+        pytest.param("2026.44.0 06f534d46010", True, id="at_threshold"),
+    ],
+)
+async def test_battery_preconditioning_firmware_gate(
+    hass: HomeAssistant,
+    normal_config_entry: MockConfigEntry,
+    mock_vehicle_data: AsyncMock,
+    firmware: str,
+    expected: bool,
+) -> None:
+    """Tests that battery preconditioning buttons require firmware >= 2026.44."""
+    set_firmware(mock_vehicle_data, firmware)
+
+    await setup_platform(hass, normal_config_entry, [Platform.BUTTON])
+
+    # An ungated button proves setup ran, so a missing gated button is the gate.
+    assert hass.states.get("button.test_wake") is not None
+    assert (
+        hass.states.get("button.test_start_battery_preconditioning") is not None
+    ) == expected
+    assert (
+        hass.states.get("button.test_stop_battery_preconditioning") is not None
+    ) == expected
+
+
+@pytest.mark.usefixtures("signing_vehicle")
+async def test_battery_preconditioning_asleep_at_setup(
+    hass: HomeAssistant,
+    normal_config_entry: MockConfigEntry,
+    mock_vehicle_state: AsyncMock,
+) -> None:
+    """Tests that a vehicle asleep at setup, with unknown firmware, gets the buttons."""
+    mock_vehicle_state.return_value = VEHICLE_ASLEEP
+
+    await setup_platform(hass, normal_config_entry, [Platform.BUTTON])
+
+    assert hass.states.get("button.test_start_battery_preconditioning") is not None
+    assert hass.states.get("button.test_stop_battery_preconditioning") is not None
+
+
+async def test_battery_preconditioning_requires_signing(
+    hass: HomeAssistant,
+    normal_config_entry: MockConfigEntry,
+    mock_vehicle_data: AsyncMock,
+) -> None:
+    """Tests that battery preconditioning buttons need a signing vehicle."""
+    set_firmware(mock_vehicle_data, "2026.44.0 06f534d46010")
+
+    await setup_platform(hass, normal_config_entry, [Platform.BUTTON])
+
+    assert hass.states.get("button.test_wake") is not None
+    assert hass.states.get("button.test_start_battery_preconditioning") is None
+    assert hass.states.get("button.test_stop_battery_preconditioning") is None
+
+
+@pytest.mark.usefixtures("signing_vehicle")
+@pytest.mark.parametrize(
+    ("name", "func"),
+    [
+        ("start_battery_preconditioning", "manual_preconditioning_start"),
+        ("stop_battery_preconditioning", "manual_preconditioning_stop"),
+    ],
+)
+async def test_press_battery_preconditioning(
+    hass: HomeAssistant,
+    normal_config_entry: MockConfigEntry,
+    mock_vehicle_data: AsyncMock,
+    name: str,
+    func: str,
+) -> None:
+    """Test pressing the battery preconditioning buttons."""
+    set_firmware(mock_vehicle_data, "2026.44.0 06f534d46010")
+
+    await setup_platform(hass, normal_config_entry, [Platform.BUTTON])
+
+    with patch(
+        f"tesla_fleet_api.tesla.VehicleSigned.{func}",
+        return_value=COMMAND_OK,
+    ) as command:
+        await hass.services.async_call(
+            BUTTON_DOMAIN,
+            ButtonService.PRESS,
+            {TargetKey.ENTITY_ID: [f"button.test_{name}"]},
+            blocking=True,
+        )
+        command.assert_called_once_with()
