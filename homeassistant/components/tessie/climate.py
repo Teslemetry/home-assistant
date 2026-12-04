@@ -12,12 +12,12 @@ from tessie_api import (
 )
 
 from homeassistant.components.climate import (
-    ATTR_HVAC_MODE,
     ClimateEntity,
     ClimateEntityFeature,
+    ClimateServiceArgument,
     HVACMode,
 )
-from homeassistant.const import ATTR_TEMPERATURE, PRECISION_HALVES, UnitOfTemperature
+from homeassistant.const import PRECISION_HALVES, UnitOfTemperature
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
@@ -166,10 +166,10 @@ class TessieClimateEntity(TessieCabinClimateEntity):
     @override
     async def async_set_temperature(self, **kwargs: Any) -> None:
         """Set the climate temperature."""
-        if mode := kwargs.get(ATTR_HVAC_MODE):
+        if mode := kwargs.get(ClimateServiceArgument.HVAC_MODE):
             await self.async_set_hvac_mode(mode)
 
-        if temp := kwargs.get(ATTR_TEMPERATURE):
+        if temp := kwargs.get(ClimateServiceArgument.TEMPERATURE):
             # A passenger set point that differs from the driver's is split, so keep it
             passenger_temp = self.get(PASSENGER_TEMP)
             if passenger_temp is None or passenger_temp == self.get(DRIVER_TEMP):
@@ -248,10 +248,10 @@ class TessiePassengerClimateEntity(TessieCabinClimateEntity):
     @override
     async def async_set_temperature(self, **kwargs: Any) -> None:
         """Set the passenger temperature, keeping the driver temperature."""
-        if mode := kwargs.get(ATTR_HVAC_MODE):
+        if mode := kwargs.get(ClimateServiceArgument.HVAC_MODE):
             await self.async_set_hvac_mode(mode)
 
-        if temp := kwargs.get(ATTR_TEMPERATURE):
+        if temp := kwargs.get(ClimateServiceArgument.TEMPERATURE):
             await self.run(
                 self.api.set_temperatures(
                     driver_temperature=self.get(DRIVER_TEMP),

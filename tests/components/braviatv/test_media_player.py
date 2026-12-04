@@ -1,5 +1,6 @@
 """Test the Bravia TV media player."""
 
+from contextlib import AbstractContextManager, nullcontext
 from datetime import UTC, datetime
 from http import HTTPStatus
 from typing import Any
@@ -32,33 +33,21 @@ from homeassistant.components.media_player import (
     ATTR_MEDIA_VOLUME_LEVEL,
     ATTR_MEDIA_VOLUME_MUTED,
     DOMAIN as MP_DOMAIN,
-    SERVICE_MEDIA_NEXT_TRACK,
-    SERVICE_MEDIA_PAUSE,
-    SERVICE_MEDIA_PLAY,
-    SERVICE_MEDIA_PLAY_PAUSE,
-    SERVICE_MEDIA_PREVIOUS_TRACK,
-    SERVICE_MEDIA_STOP,
-    SERVICE_PLAY_MEDIA,
-    SERVICE_SELECT_SOURCE,
-    SERVICE_TURN_OFF,
-    SERVICE_TURN_ON,
-    SERVICE_VOLUME_DOWN,
-    SERVICE_VOLUME_MUTE,
-    SERVICE_VOLUME_SET,
-    SERVICE_VOLUME_UP,
     MediaPlayerDeviceClass,
     MediaPlayerEntityFeature,
+    MediaPlayerService,
+    MediaPlayerServiceArgument,
     MediaType,
 )
 from homeassistant.const import (
     ATTR_ASSUMED_STATE,
     ATTR_DEVICE_CLASS,
-    ATTR_ENTITY_ID,
     ATTR_FRIENDLY_NAME,
     ATTR_SUPPORTED_FEATURES,
     STATE_OFF,
     STATE_ON,
     Platform,
+    TargetKey,
 )
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import HomeAssistantError, ServiceValidationError
@@ -80,6 +69,15 @@ CHANNEL_PLAYING_INFO = {
 }
 
 SOURCE_LIST = ["HDMI 1", "HDMI 2", "AV/Component"]
+
+# The TV leaves "label" empty when unset, omits it on some models, and allows a
+# label that only differs from the generic name in case.
+LABELLED_INPUTS = [
+    {"uri": "extInput:hdmi?port=1", "title": "HDMI 1"},
+    {"uri": "extInput:hdmi?port=2", "title": "HDMI 2", "label": "Game console"},
+    {"uri": "extInput:hdmi?port=3", "title": "HDMI 3", "label": ""},
+    {"uri": "extInput:hdmi?port=4", "title": "HDMI 4", "label": "hdmi 4"},
+]
 
 BASE_ATTRIBUTES = {
     ATTR_ASSUMED_STATE: True,
@@ -242,37 +240,47 @@ async def test_media_player_state(
 @pytest.mark.parametrize(
     ("service", "service_data", "method", "call_args"),
     [
-        (SERVICE_TURN_ON, {}, "turn_on", ()),
-        (SERVICE_TURN_OFF, {}, "turn_off", ()),
-        (SERVICE_VOLUME_SET, {ATTR_MEDIA_VOLUME_LEVEL: 0.5}, "volume_level", (50,)),
-        (SERVICE_VOLUME_UP, {}, "volume_up", ()),
-        (SERVICE_VOLUME_DOWN, {}, "volume_down", ()),
-        (SERVICE_VOLUME_MUTE, {ATTR_MEDIA_VOLUME_MUTED: True}, "volume_mute", ()),
-        (SERVICE_MEDIA_PLAY, {}, "play", ()),
-        (SERVICE_MEDIA_PAUSE, {}, "pause", ()),
-        (SERVICE_MEDIA_PLAY_PAUSE, {}, "pause", ()),
-        (SERVICE_MEDIA_STOP, {}, "stop", ()),
+        (MediaPlayerService.TURN_ON, {}, "turn_on", ()),
+        (MediaPlayerService.TURN_OFF, {}, "turn_off", ()),
         (
-            SERVICE_SELECT_SOURCE,
-            {ATTR_INPUT_SOURCE: "HDMI 2"},
+            MediaPlayerService.VOLUME_SET,
+            {MediaPlayerServiceArgument.VOLUME_LEVEL: 0.5},
+            "volume_level",
+            (50,),
+        ),
+        (MediaPlayerService.VOLUME_UP, {}, "volume_up", ()),
+        (MediaPlayerService.VOLUME_DOWN, {}, "volume_down", ()),
+        (
+            MediaPlayerService.VOLUME_MUTE,
+            {MediaPlayerServiceArgument.IS_VOLUME_MUTED: True},
+            "volume_mute",
+            (),
+        ),
+        (MediaPlayerService.MEDIA_PLAY, {}, "play", ()),
+        (MediaPlayerService.MEDIA_PAUSE, {}, "pause", ()),
+        (MediaPlayerService.MEDIA_PLAY_PAUSE, {}, "pause", ()),
+        (MediaPlayerService.MEDIA_STOP, {}, "stop", ()),
+        (
+            MediaPlayerService.SELECT_SOURCE,
+            {MediaPlayerServiceArgument.SOURCE: "HDMI 2"},
             "set_play_content",
             ("extInput:hdmi?port=2",),
         ),
         (
-            SERVICE_SELECT_SOURCE,
-            {ATTR_INPUT_SOURCE: "hdmi 1"},
+            MediaPlayerService.SELECT_SOURCE,
+            {MediaPlayerServiceArgument.SOURCE: "hdmi 1"},
             "set_play_content",
             ("extInput:hdmi?port=1",),
         ),
         (
-            SERVICE_SELECT_SOURCE,
-            {ATTR_INPUT_SOURCE: "hdmi"},
+            MediaPlayerService.SELECT_SOURCE,
+            {MediaPlayerServiceArgument.SOURCE: "hdmi"},
             "set_play_content",
             ("extInput:hdmi?port=2",),
         ),
         (
-            SERVICE_SELECT_SOURCE,
-            {ATTR_INPUT_SOURCE: "extInput:hdmi?port=2"},
+            MediaPlayerService.SELECT_SOURCE,
+            {MediaPlayerServiceArgument.SOURCE: "extInput:hdmi?port=2"},
             "set_play_content",
             ("extInput:hdmi?port=2",),
         ),
@@ -293,7 +301,7 @@ async def test_services(
     await hass.services.async_call(
         MP_DOMAIN,
         service,
-        {ATTR_ENTITY_ID: ENTITY_ID, **service_data},
+        {TargetKey.ENTITY_ID: ENTITY_ID, **service_data},
         blocking=True,
     )
 
@@ -303,16 +311,16 @@ async def test_services(
 @pytest.mark.parametrize(
     ("playing_info", "service", "method"),
     [
-        (CHANNEL_PLAYING_INFO, SERVICE_MEDIA_NEXT_TRACK, "channel_up"),
-        (CHANNEL_PLAYING_INFO, SERVICE_MEDIA_PREVIOUS_TRACK, "channel_down"),
+        (CHANNEL_PLAYING_INFO, MediaPlayerService.MEDIA_NEXT_TRACK, "channel_up"),
+        (CHANNEL_PLAYING_INFO, MediaPlayerService.MEDIA_PREVIOUS_TRACK, "channel_down"),
         (
             {"uri": "extInput:hdmi?port=1", "title": "HDMI 1"},
-            SERVICE_MEDIA_NEXT_TRACK,
+            MediaPlayerService.MEDIA_NEXT_TRACK,
             "next_track",
         ),
         (
             {"uri": "extInput:hdmi?port=1", "title": "HDMI 1"},
-            SERVICE_MEDIA_PREVIOUS_TRACK,
+            MediaPlayerService.MEDIA_PREVIOUS_TRACK,
             "previous_track",
         ),
     ],
@@ -330,7 +338,7 @@ async def test_next_previous_track(
     await init_integration(hass, mock_config_entry)
 
     await hass.services.async_call(
-        MP_DOMAIN, service, {ATTR_ENTITY_ID: ENTITY_ID}, blocking=True
+        MP_DOMAIN, service, {TargetKey.ENTITY_ID: ENTITY_ID}, blocking=True
     )
 
     getattr(mock_braviatv_client, method).assert_called_once()
@@ -347,8 +355,11 @@ async def test_select_source_not_found(
     with pytest.raises(ServiceValidationError) as exc_info:
         await hass.services.async_call(
             MP_DOMAIN,
-            SERVICE_SELECT_SOURCE,
-            {ATTR_ENTITY_ID: ENTITY_ID, ATTR_INPUT_SOURCE: "HDMI 9"},
+            MediaPlayerService.SELECT_SOURCE,
+            {
+                TargetKey.ENTITY_ID: ENTITY_ID,
+                MediaPlayerServiceArgument.SOURCE: "HDMI 9",
+            },
             blocking=True,
         )
 
@@ -380,6 +391,65 @@ async def test_source_list_skips_incomplete_items(
     state = hass.states.get(ENTITY_ID)
     assert state
     assert state.attributes[ATTR_INPUT_SOURCE_LIST] == ["HDMI 1"]
+
+
+async def test_source_list_adds_label(
+    hass: HomeAssistant,
+    mock_config_entry: MockConfigEntry,
+    mock_braviatv_client: AsyncMock,
+) -> None:
+    """Test the name set on the TV is listed next to the generic one."""
+    mock_braviatv_client.get_external_status.return_value = LABELLED_INPUTS
+    mock_braviatv_client.get_app_list.return_value = []
+    mock_braviatv_client.get_content_list_all.return_value = []
+    mock_braviatv_client.get_playing_info.return_value = {
+        "uri": "extInput:hdmi?port=2",
+        "title": "HDMI 2",
+        "source": "extInput:hdmi",
+    }
+
+    await init_integration(hass, mock_config_entry)
+
+    state = hass.states.get(ENTITY_ID)
+    assert state
+    assert state.attributes[ATTR_INPUT_SOURCE_LIST] == [
+        "HDMI 1",
+        "HDMI 2",
+        "Game console",
+        "HDMI 3",
+        "HDMI 4",
+    ]
+    assert state.attributes[ATTR_INPUT_SOURCE] == "HDMI 2"
+
+
+@pytest.mark.parametrize(
+    ("source", "expected_uri"),
+    [
+        ("Game console", "extInput:hdmi?port=2"),
+        ("HDMI 2", "extInput:hdmi?port=2"),
+        ("HDMI 4", "extInput:hdmi?port=4"),
+        ("hdmi 4", "extInput:hdmi?port=4"),
+    ],
+)
+async def test_select_source_by_label(
+    hass: HomeAssistant,
+    mock_config_entry: MockConfigEntry,
+    mock_braviatv_client: AsyncMock,
+    source: str,
+    expected_uri: str,
+) -> None:
+    """Test selecting an input by the name set on the TV or by its generic name."""
+    mock_braviatv_client.get_external_status.return_value = LABELLED_INPUTS
+    await init_integration(hass, mock_config_entry)
+
+    await hass.services.async_call(
+        MP_DOMAIN,
+        MediaPlayerService.SELECT_SOURCE,
+        {TargetKey.ENTITY_ID: ENTITY_ID, MediaPlayerServiceArgument.SOURCE: source},
+        blocking=True,
+    )
+
+    mock_braviatv_client.set_play_content.assert_called_once_with(expected_uri)
 
 
 @pytest.mark.parametrize(
@@ -432,11 +502,11 @@ async def test_play_media(
 
     await hass.services.async_call(
         MP_DOMAIN,
-        SERVICE_PLAY_MEDIA,
+        MediaPlayerService.PLAY_MEDIA,
         {
-            ATTR_ENTITY_ID: ENTITY_ID,
-            ATTR_MEDIA_CONTENT_TYPE: media_type,
-            ATTR_MEDIA_CONTENT_ID: media_id,
+            TargetKey.ENTITY_ID: ENTITY_ID,
+            MediaPlayerServiceArgument.MEDIA_CONTENT_TYPE: media_type,
+            MediaPlayerServiceArgument.MEDIA_CONTENT_ID: media_id,
         },
         blocking=True,
     )
@@ -455,11 +525,11 @@ async def test_play_media_invalid_type(
     with pytest.raises(ServiceValidationError) as exc_info:
         await hass.services.async_call(
             MP_DOMAIN,
-            SERVICE_PLAY_MEDIA,
+            MediaPlayerService.PLAY_MEDIA,
             {
-                ATTR_ENTITY_ID: ENTITY_ID,
-                ATTR_MEDIA_CONTENT_TYPE: MediaType.MUSIC,
-                ATTR_MEDIA_CONTENT_ID: "song",
+                TargetKey.ENTITY_ID: ENTITY_ID,
+                MediaPlayerServiceArgument.MEDIA_CONTENT_TYPE: MediaType.MUSIC,
+                MediaPlayerServiceArgument.MEDIA_CONTENT_ID: "song",
             },
             blocking=True,
         )
@@ -497,8 +567,56 @@ async def test_command_error(
 
     with pytest.raises(HomeAssistantError, match=message):
         await hass.services.async_call(
-            MP_DOMAIN, SERVICE_TURN_ON, {ATTR_ENTITY_ID: ENTITY_ID}, blocking=True
+            MP_DOMAIN,
+            MediaPlayerService.TURN_ON,
+            {TargetKey.ENTITY_ID: ENTITY_ID},
+            blocking=True,
         )
+
+
+@pytest.mark.parametrize(
+    ("exception", "expected"),
+    [
+        pytest.param(BraviaConnectionError, nullcontext(), id="connection_error"),
+        pytest.param(BraviaConnectionTimeout, nullcontext(), id="connection_timeout"),
+        pytest.param(BraviaTurnedOff, nullcontext(), id="turned_off"),
+        pytest.param(
+            BraviaNotFound,
+            pytest.raises(
+                HomeAssistantError, match="the Bravia API service is reloading"
+            ),
+            id="not_found",
+        ),
+        pytest.param(
+            BraviaError,
+            pytest.raises(
+                HomeAssistantError,
+                match="Error sending command to BRAVIA TV-Model: BraviaError",
+            ),
+            id="bravia_error",
+        ),
+    ],
+)
+async def test_turn_off_errors(
+    hass: HomeAssistant,
+    mock_config_entry: MockConfigEntry,
+    mock_braviatv_client: AsyncMock,
+    exception: type[BraviaError],
+    expected: AbstractContextManager[object],
+) -> None:
+    """Test turn-off suppresses only errors indicating the TV is offline."""
+    await init_integration(hass, mock_config_entry)
+    mock_braviatv_client.turn_off.side_effect = exception
+
+    with expected:
+        await hass.services.async_call(
+            MP_DOMAIN,
+            MediaPlayerService.TURN_OFF,
+            {TargetKey.ENTITY_ID: ENTITY_ID},
+            blocking=True,
+        )
+
+    mock_braviatv_client.turn_off.assert_awaited_once_with()
 
 
 @pytest.mark.parametrize(

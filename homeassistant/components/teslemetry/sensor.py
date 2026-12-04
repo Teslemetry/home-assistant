@@ -45,7 +45,6 @@ from homeassistant.util import dt as dt_util
 from homeassistant.util.unit_conversion import PressureConverter
 from homeassistant.util.variance import ignore_variance
 
-from . import TeslemetryConfigEntry
 from .const import ENERGY_HISTORY_FIELDS
 from .coordinator import PERIOD_START, WALL_CONNECTOR_TOTALS
 from .entity import (
@@ -60,7 +59,7 @@ from .entity import (
     TeslemetryWallConnectorTotalsEntity,
 )
 from .helpers import async_remove_stale_vehicle_entities
-from .models import TeslemetryEnergyData, TeslemetryVehicleData
+from .models import TeslemetryConfigEntry, TeslemetryEnergyData, TeslemetryVehicleData
 
 PARALLEL_UPDATES = 0
 
@@ -1590,6 +1589,7 @@ ENERGY_LIVE_DESCRIPTIONS: tuple[TeslemetryEnergySensorEntityDescription, ...] = 
         suggested_unit_of_measurement=UnitOfPower.KILO_WATT,
         suggested_display_precision=2,
         device_class=SensorDeviceClass.POWER,
+        value_fn=lambda value: value or 0,
     ),
     TeslemetryEnergySensorEntityDescription(
         key="generator_power",
@@ -1803,6 +1803,10 @@ async def async_setup_entry(
         or (
             description.key == "percentage_charged"
             and energysite.info_coordinator.data.get("components_battery")
+        )
+        or (
+            description.key == "grid_services_power"
+            and energysite.info_coordinator.data.get("components_grid_services_enabled")
         )
     )
 
