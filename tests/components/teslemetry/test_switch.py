@@ -824,8 +824,8 @@ async def test_charge_on_solar_bluetooth_read_caps_lower_limit(
     ) as command:
         await hass.services.async_call(
             SWITCH_DOMAIN,
-            SERVICE_TURN_ON,
-            {ATTR_ENTITY_ID: SWITCH_CHARGE_ON_SOLAR},
+            SwitchService.TURN_ON,
+            {TargetKey.ENTITY_ID: SWITCH_CHARGE_ON_SOLAR},
             blocking=True,
         )
     command.assert_called_once_with(
@@ -951,8 +951,8 @@ async def test_charge_on_solar_never_read_over_cloud(
         ):
             await hass.services.async_call(
                 SWITCH_DOMAIN,
-                SERVICE_TURN_OFF,
-                {ATTR_ENTITY_ID: SWITCH_CHARGE_ON_SOLAR},
+                SwitchService.TURN_OFF,
+                {TargetKey.ENTITY_ID: SWITCH_CHARGE_ON_SOLAR},
                 blocking=True,
             )
         freezer.tick(timedelta(hours=1))
