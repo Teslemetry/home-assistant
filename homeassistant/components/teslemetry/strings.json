@@ -1697,7 +1697,7 @@
   },
   "preview_features": {
     "charge_on_solar": {
-      "description": "Adds a vehicle switch to enable and disable Tesla's charge on solar mode, and a number entity to set its lower charge limit. The existing charge limit number entity is reused as the upper charge limit.\n\nThis feature does not currently expose a reliable state from the API, so the switch and lower limit use an assumed state.",
+      "description": "Adds a vehicle switch to enable and disable Tesla's charge on solar mode, and a number entity to set its lower charge limit. The existing charge limit number entity is reused as the upper charge limit.\n\nTesla's API does not report a reliable state for this feature, so the switch and lower limit use an assumed state. For vehicles paired over Bluetooth, the state is read from the vehicle while it is awake and in range.",
       "disable_confirmation": "The charge-on-solar switch and lower limit will be removed from your Teslemetry vehicles.",
       "enable_confirmation": "The charge-on-solar switch and lower limit will be added to your Teslemetry vehicles.",
       "name": "Charge on solar"

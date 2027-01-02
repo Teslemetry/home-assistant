@@ -25,6 +25,7 @@ from tesla_fleet_api.exceptions import (
 )
 from tesla_fleet_api.router import (
     LOCAL_SITE_INFO_KEYS,
+    VehicleRouter,
     merge_live_status,
     merge_site_info,
 )
@@ -35,6 +36,8 @@ from tesla_fleet_api.tesla.powerwall import (
     PowerwallError,
     PowerwallRateLimitError,
 )
+from tesla_fleet_api.tesla.vehicle.bluetooth import VehicleBluetooth
+from tesla_fleet_api.tesla.vehicle.reads import CHARGE_ON_SOLAR, ChargeOnSolar
 from tesla_fleet_api.teslemetry import EnergySite, Teslemetry, Vehicle
 from teslemetry_stream import TeslemetryStream
 from teslemetry_stream.const import EnergyTotalsEvent, WallConnectorTotalsEvent
@@ -55,7 +58,11 @@ from .helpers import (
 )
 
 if TYPE_CHECKING:
-    from .models import TeslemetryConfigEntry
+    from .models import (
+        TeslemetryChargeOnSolarStore,
+        TeslemetryConfigEntry,
+        TeslemetryVehicleData,
+    )
 
 RETRY_EXCEPTIONS = (
     InvalidResponse,
@@ -79,6 +86,9 @@ METADATA_INTERVAL = timedelta(hours=1)
 CHARGING_HISTORY_INTERVAL = timedelta(hours=6)
 # A failed read makes the sensors unavailable, so do not wait for the next interval.
 CHARGING_HISTORY_RETRY_AFTER = timedelta(minutes=15).total_seconds()
+# Longer than the 15 idle minutes a vehicle needs to fall asleep, so the reads
+# alone do not keep an idle vehicle awake.
+CHARGE_ON_SOLAR_INTERVAL = timedelta(minutes=20)
 # A paired Powerwall's LAN gateway is not on the stream, so it is polled: the
 # live document every 5s and the slower-changing config.json every 30s.
 ENERGY_LIVE_INTERVAL = timedelta(seconds=5)
@@ -331,6 +341,64 @@ class TeslemetryVehicleDataCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 self.hass, self.vin, self.config_entry.entry_id, version.split(" ")[0]
             )
         return data
+
+
+class TeslemetryChargeOnSolarCoordinator(DataUpdateCoordinator[None]):
+    """Refresh a vehicle's charge-on-solar settings over Bluetooth.
+
+    The stream does not carry them and a cloud read is a paid command, so they
+    are only read over Bluetooth. The router queues each read behind commands and
+    never wakes the vehicle for one. A read that cannot be made keeps the last
+    known settings rather than failing the update.
+    """
+
+    config_entry: TeslemetryConfigEntry
+
+    def __init__(
+        self,
+        hass: HomeAssistant,
+        config_entry: TeslemetryConfigEntry,
+        api: VehicleRouter[VehicleBluetooth, Vehicle],
+        vehicle: TeslemetryVehicleData,
+        store: TeslemetryChargeOnSolarStore,
+    ) -> None:
+        """Initialize Teslemetry charge-on-solar coordinator."""
+        super().__init__(
+            hass,
+            LOGGER,
+            config_entry=config_entry,
+            name="Teslemetry Charge on solar",
+            update_interval=CHARGE_ON_SOLAR_INTERVAL,
+        )
+        self.api = api
+        self.vehicle = vehicle
+        self.store = store
+        self._unregister_read = api.register_read(
+            CHARGE_ON_SOLAR, self._async_handle_read
+        )
+
+    @override
+    async def async_shutdown(self) -> None:
+        """Stop reading as well as refreshing."""
+        self._unregister_read()
+        await super().async_shutdown()
+
+    @override
+    async def _async_update_data(self) -> None:
+        """Queue a read, whose settings arrive through the read callback."""
+        self.api.request_reads(CHARGE_ON_SOLAR)
+
+    @callback
+    def _async_handle_read(self, settings: ChargeOnSolar) -> None:
+        """Take the settings the vehicle reported."""
+        self.vehicle.charge_on_solar_enabled = settings.enabled
+        lower_limit = round(settings.lower_charge_limit)
+        # Capped like a sent lower limit, so the number shows what the switch sends.
+        if (charge_limit := self.vehicle.charge_limit_soc) is not None:
+            lower_limit = min(lower_limit, charge_limit)
+        self.vehicle.charge_on_solar_lower_limit = lower_limit
+        self.store.async_save(self.vehicle)
+        self.async_update_listeners()
 
 
 def _index_wall_connectors(data: dict[str, Any]) -> dict[str, Any]:

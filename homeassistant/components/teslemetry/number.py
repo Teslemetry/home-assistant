@@ -482,7 +482,7 @@ class TeslemetryChargeOnSolarLowerLimitNumberEntity(
         """Set new value."""
         value = int(value)
 
-        async with self.vehicle.charge_on_solar_lock:
+        async with self.vehicle.async_charge_on_solar_change():
             if not self.vehicle.charge_on_solar_enabled:
                 self._async_store_lower_limit(value)
                 self.async_write_ha_state()
@@ -497,3 +497,10 @@ class TeslemetryChargeOnSolarLowerLimitNumberEntity(
             )
             self._async_store_lower_limit(sent_value)
             self.async_write_ha_state()
+
+    @callback
+    @override
+    def _async_handle_charge_on_solar_read(self) -> None:
+        """Take the lower limit read over Bluetooth."""
+        self._attr_native_value = self.vehicle.charge_on_solar_lower_limit
+        self.async_write_ha_state()

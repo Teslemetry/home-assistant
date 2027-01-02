@@ -1,6 +1,8 @@
 """The Teslemetry integration models."""
 
 import asyncio
+from collections.abc import AsyncIterator
+from contextlib import asynccontextmanager
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any
 
@@ -29,6 +31,7 @@ from homeassistant.helpers.storage import Store
 
 from .const import CHARGE_ON_SOLAR_LOWER_LIMIT_DEFAULT, DOMAIN
 from .coordinator import (
+    TeslemetryChargeOnSolarCoordinator,
     TeslemetryChargingHistoryCoordinator,
     TeslemetryEnergyHistoryCoordinator,
     TeslemetryEnergySiteInfoCoordinator,
@@ -81,6 +84,22 @@ class TeslemetryVehicleData:
     charge_on_solar_lower_limit: int = CHARGE_ON_SOLAR_LOWER_LIMIT_DEFAULT
     charge_on_solar_enabled: bool | None = None
     charge_on_solar_lock: asyncio.Lock = field(default_factory=asyncio.Lock)
+    charge_on_solar_coordinator: TeslemetryChargeOnSolarCoordinator | None = None
+
+    @asynccontextmanager
+    async def async_charge_on_solar_change(self) -> AsyncIterator[None]:
+        """Keep other setting changes and Bluetooth reads out of a change.
+
+        The switch and lower limit each send both settings. Taking the router's
+        turn before either is looked up lets a running read finish first, so the
+        change sends what that read found instead of the settings it replaced.
+        """
+        async with self.charge_on_solar_lock:
+            if isinstance(self.api, VehicleRouter):
+                async with self.api.turn():
+                    yield
+            else:
+                yield
 
     @property
     def polls_charge_limit(self) -> bool:
